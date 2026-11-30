@@ -57,16 +57,18 @@ export default function Brief({ b, step }: { b: StrategyBrief; step: () => { cla
         {b.why && (b.mode === 'compare'
           ? <p className="b-why"><span className="b-verdict">Verdict</span>{b.why}</p>
           : <p className="b-why">{b.why}</p>)}
-        <span className={`b-steady ${b.robust ? 'ok' : 'warn'}`}>{steady.text}</span>
+        {!b.scoresHidden && <span className={`b-steady ${b.robust ? 'ok' : 'warn'}`}>{steady.text}</span>}
       </div>
 
       <section {...s[2]} className={`b-table ${s[2].className}`} aria-label="Your options">
         <header className="b-head">
           <span className="b-title">Your options</span>
-          <span className="b-odds">
-            <span className="b-odds-bar" aria-hidden><span style={{ width: `${b.oddsPct}%` }} /></span>
-            <span><b className="mono">{b.oddsPct}%</b> {b.oddsLabel}</span>
-          </span>
+          {!b.scoresHidden && (
+            <span className="b-odds">
+              <span className="b-odds-bar" aria-hidden><span style={{ width: `${b.oddsPct}%` }} /></span>
+              <span><b className="mono">{b.oddsPct}%</b> {b.oddsLabel}</span>
+            </span>
+          )}
         </header>
         <div className="b-legend">
           <span><i className="well" />Goes well: {b.wellLabel}</span>
@@ -84,12 +86,14 @@ export default function Brief({ b, step }: { b: StrategyBrief; step: () => { cla
                     {r.recommended && <span className="b-pick">The pick</span>}
                   </span>
                 </div>
-                <span className="b-score" title={`Blended at ${b.oddsPct}% odds`}><b className="mono">{r.expected}</b><small>/100</small></span>
+                {!b.scoresHidden && <span className="b-score" title={`Blended at ${b.oddsPct}% odds`}><b className="mono">{r.expected}</b><small>/100</small></span>}
               </div>
-              <div className="b-bars">
-                <Bar value={r.well} tone="well" label="If it goes well" />
-                <Bar value={r.bad} tone="bad" label="If it goes badly" />
-              </div>
+              {!b.scoresHidden && (
+                <div className="b-bars">
+                  <Bar value={r.well} tone="well" label="If it goes well" />
+                  <Bar value={r.bad} tone="bad" label="If it goes badly" />
+                </div>
+              )}
               {(r.pros.length > 0 || r.cons.length > 0) && (
                 <div className="b-pc">
                   <ul className="b-pros">{r.pros.map((x, j) => <li key={j}><span aria-label="Pro">+</span>{x}</li>)}</ul>
@@ -99,11 +103,12 @@ export default function Brief({ b, step }: { b: StrategyBrief; step: () => { cla
             </li>
           ))}
         </ol>
-        {!steady.leads && (
+        {b.scoresHidden && <p className="b-note">{hiddenNote(b.hiddenReason)}</p>}
+        {!b.scoresHidden && !steady.leads && (
           <p className="b-note">The pick isn't the top score here: the engine weighs more than these two outcomes (what is blocked, what is risky, how
             the other side is likely to play it), so it can prefer a move that scores lower on this table.</p>
         )}
-        {b.weights.length > 0 && (
+        {!b.scoresHidden && b.weights.length > 0 && (
           <footer className="b-weights">
             {b.weightsAreDefault ? 'Default weighting (not set from what you said): ' : 'Scores weigh '}
             {b.weights.map(w => `${lower(w.label)} ${w.pct}%`).join(' · ')}
@@ -167,5 +172,14 @@ export function briefOf(v: unknown): StrategyBrief | null {
     moveLabel: str(b.moveLabel) || 'Best move for now',
     mode: b.mode === 'compare' ? 'compare' : 'brief',
     weightsAreDefault: b.weightsAreDefault === true,
+    scoresHidden: b.scoresHidden === true,
+    hiddenReason: b.scoresHidden === true ? str(b.hiddenReason) : '',
   }
+}
+
+/** Why a brief shows its moves without scores. */
+export function hiddenNote(reason: string): string {
+  return reason === 'pick_not_top'
+    ? "No scores this time: the pick rests on more than these two reactions (what is blocked, what is risky, how the other side is likely to play it), so a score here would mislead."
+    : "No scores yet: they would rest on default guesses, not on what you've told me. Tell me what matters most to you, or how they usually react, and I'll score the options."
 }

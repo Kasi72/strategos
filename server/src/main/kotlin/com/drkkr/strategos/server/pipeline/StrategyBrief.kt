@@ -67,6 +67,13 @@ data class StrategyBrief(
     val mode: String = "brief",
     /** True when [weights] are the app's default weighting, not something this person said: the page says so. */
     val weightsAreDefault: Boolean = false,
+    /**
+     * True when the 0..100 scores are not shown: they rest only on default weights and default odds (nothing this person
+     * said), or the engine's pick is not the top score on them. The rows keep their numbers for the X-ray; the page hides them.
+     */
+    val scoresHidden: Boolean = false,
+    /** Why the scores are hidden: "guessed" (default weights and odds) or "pick_not_top". Empty when shown. */
+    val hiddenReason: String = "",
 )
 
 /** A direct answer to a question (ANSWER mode): prose from the engine's state, then what it means for today's move. */
@@ -74,17 +81,31 @@ data class StrategyBrief(
 data class AnswerCard(val answer: String, val bottomLine: String, val followUp: String = "", val move: String = "")
 
 /** The deterministic half of a brief: the engine's table, built the way the X-ray sheet builds it. No model involved. */
-data class BriefTable(val grid: XRayGrid, val oddsLabel: String, val weights: List<Weight>, val weightsAreDefault: Boolean = false) {
+data class BriefTable(val grid: XRayGrid, val oddsLabel: String, val weights: List<Weight>, val weightsAreDefault: Boolean = false,
+                      /** True when the odds came from this person or were learned from what they reported, not the 50% default. */
+                      val oddsKnown: Boolean = true) {
     val oddsPct: Int get() = (grid.odds * 100).roundToInt()
 
-    /** Every number the coach may use: the scores, the odds, the flip points and the weights. */
-    fun numbers(): Set<Int> = buildSet {
+    /**
+     * Why the scores should not be shown, or null when they can be. A score built only on default weights and default odds
+     * is false precision (the comparison with Claude, 30 Nov: 84/100 vs 3/100 before anything was known about what mattered);
+     * a table whose top score is not the pick contradicts the advice (66 picked over 81).
+     */
+    val hiddenReason: String? get() = when {
+        weightsAreDefault && !oddsKnown -> GUESSED
+        oddsPct !in pickLeadsAt() -> PICK_NOT_TOP
+        else -> null
+    }
+    val scoresShown: Boolean get() = hiddenReason == null
+
+    /** Every number the coach may use: the scores, the odds, the flip points and the weights. None when the scores are hidden. */
+    fun numbers(): Set<Int> = if (!scoresShown) emptySet() else buildSet {
         grid.rows.forEach { add(it.well); add(it.bad); add(it.expected) }
         add(oddsPct); add(100 - oddsPct); addAll(grid.flipPoints()); weights.forEach { add(it.pct) }
     }
 
     /** The table as the coach reads it. */
-    fun render(): String = buildString {
+    fun render(): String = if (!scoresShown) renderWithoutScores() else buildString {
         append("ODDS: ").append(oddsPct).append("% that the other person reacts the good way (\"").append(grid.wellLabel)
             .append("\"), ").append(100 - oddsPct).append("% the bad way (\"").append(grid.badLabel).append("\").\n")
         if (weights.isNotEmpty()) append("WHAT THE SCORES WEIGH: ").append(weights.joinToString(", ") { "${it.label} ${it.pct}%" }).append(".\n")
@@ -96,6 +117,21 @@ data class BriefTable(val grid: XRayGrid, val oddsLabel: String, val weights: Li
             append('\n')
         }
         append(standing())
+    }
+
+    /** The moves only, with the reason no score is shown; the coach then compares them in words. */
+    private fun renderWithoutScores(): String = buildString {
+        append("MOVES (no scores this turn: ")
+        append(if (hiddenReason == GUESSED) "they would rest only on default guesses, not on anything the person said"
+            else "the engine's pick rests on more than the two reactions a score can show")
+        append(". Never write a score, odds or a percentage; compare the moves in words):\n")
+        grid.rows.forEachIndexed { i, r ->
+            append("- \"").append(r.label).append("\": ").append(kindWords(r.kind.name))
+            if (i == grid.bestIndex) append(", THE ENGINE'S PICK")
+            append('\n')
+        }
+        append("Reactions to plan for: the good way (\"").append(grid.wellLabel).append("\") and the bad way (\"").append(grid.badLabel).append("\").\n")
+        if (hiddenReason == PICK_NOT_TOP) append("In `why`, give the engine's real reason in plain words from `recommended_why`, `dominant_dynamic` or `stress_verdict`.\n")
     }
 
     /** Whole-percent odds (0..100) at which the engine's pick has the top blended score (ties count). */
@@ -132,8 +168,12 @@ data class BriefTable(val grid: XRayGrid, val oddsLabel: String, val weights: Li
         fun of(s: Scenario, engineMove: String?): BriefTable? {
             val prior = XRayPriors.of(s).firstOrNull { it.id == PriorId.TAKES_LIMIT_WELL }
             val grid = XRayGridBuilder.build(s, prior?.value ?: XRayPriors.COACH_DEFAULT, engineMove) ?: return null
-            return BriefTable(grid, prior?.label ?: "It goes well", weights(s), weightsAreDefault = s.weights == Scenario.defaultWeights())
+            return BriefTable(grid, prior?.label ?: "It goes well", weights(s), weightsAreDefault = s.weights == Scenario.defaultWeights(),
+                oddsKnown = XRayPriors.counterpart(s)?.probRespectsBoundary != null)
         }
+
+        const val GUESSED = "guessed"
+        const val PICK_NOT_TOP = "pick_not_top"
 
         /** The weights of the dimensions the scores actually use, as whole shares of 100. */
         fun weights(s: Scenario): List<Weight> {
@@ -172,6 +212,9 @@ data class BriefReply(
 
     fun namesSomethingBanned() = allText().any(BannedWords::containedIn)
 
+    /** The branches that reward refusing: "if they refuse / dig in / skip it, drop the condition or help anyway" (see [Credibility]). */
+    fun branchesRewardingRefusal(): List<BriefBranch> = ifThen.filter { Credibility.rewardsRefusal(it.ifThey, it.thenYou) }
+
     /** The reply with any [placeholder] removed from every line. */
     fun stripped(): BriefReply {
         fun t(x: String) = Placeholders.strip(x)
@@ -191,6 +234,17 @@ data class BriefReply(
             json.decodeFromString(serializer(), text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim())
         }.getOrNull()?.takeIf { it.recommendation.isNotBlank() }
     }
+}
+
+/**
+ * A condition only works if it is believable: help that is given anyway after a refusal teaches that refusing removes the
+ * condition (the comparison with Claude, 30 Nov: "if he digs in and refuses the condition, switch to the plan with no
+ * condition"). A branch is flagged when its trigger is a refusal and its answer drops the condition or rescues them anyway.
+ */
+object Credibility {
+    private val refusal = Regex("""(?i)\b(refus\w*|digs? in|dig(s|ging)? in|says? no|won'?t|will not|skips?|skipped|rejects?|declines?|doesn'?t (go|show|turn up|agree)|backs? out|stalls?)\b""")
+    private val concession = Regex("""(?i)(\bwithout (the |any |a )?condition|\bno condition|\bdrop (the )?condition|\bremove (the )?condition|\bwaive|\bpay (it |the \w+ )?anyway|\bhelp (him |her |them )?anyway|\bgive in\b|\bcave\b|\bswitch to\b.*\b(no|without)\b.*\bcondition)""")
+    fun rewardsRefusal(ifThey: String, thenYou: String): Boolean = refusal.containsMatchIn(ifThey) && concession.containsMatchIn(thenYou)
 }
 
 /** The one rule for every mode: a number the person reads is the engine's, the person's own, or a small count. */
@@ -250,7 +304,8 @@ B. SHAPE. Return ONLY this JSON object, instead of the JSON SCHEMA above:
   "follow_up": "..."
 }
 C. OPTIONS. One entry per move on the table, in the table's order, `move` copied word for word. 1 or 2 `pros` and 1 or 2 `cons` each, 14 words or fewer, concrete to THIS situation (what it gets them, what it risks, how the other person is likely to take it). The table already shows every score next to the move: do not repeat scores in `pros` or `cons`. A move that "hurts either way" still gets an honest pro.
-D. HOW TO TACKLE IT. `plan` is 2 to 4 concrete steps in order, with timing where it matters, that carry out the recommendation. `if_then` is 1 to 3 branches for how the other person may react (use the table's good and bad reactions, and `plan_ahead` if present): what they do, then exactly what the person does next. If the pick is fragile, one branch says what to switch to.
+D. HOW TO TACKLE IT. `plan` is 2 to 4 concrete steps in order, with timing where it matters, that carry out the recommendation. `if_then` is 1 to 3 branches for how the other person may react (use the table's good and bad reactions, and `plan_ahead` if present): what they do, then exactly what the person does next. If the pick is fragile, one branch says what to switch to. A branch for refusing (they say no, dig in, skip the step) keeps the condition or the limit: what happens next, and that the offer stays open on the same terms; never drop the condition or help anyway because they refused.
+H. STEPS. When the move gives help or asks something of them, and `situation.levers` lists something the person controls, lay the plan out in stages: a first step that shows good faith, then further help tied to a step they take, with a lever kept as a later reward.
 E. AVOID. 1 or 2 bullets, rule 3 applies (the blocked or dominated moves and what they would trigger).
 F. WORDS TO SAY. Always leave `exact_words` empty. Words to say are a separate step the person asks for; `plan` says what to do, not the script.
 G. BREVITY. The whole brief should read in under a minute: short sentences, no repetition between `why`, `pros` and `plan`.
@@ -298,13 +353,14 @@ object BriefAssembler {
             weights = table.weights, rows = rows, flips = g.flipPoints(), robust = g.robust,
             recommendation = words.recommendation.trim(), why = words.why.trim(),
             plan = words.plan.map(String::trim).filter(String::isNotEmpty).take(4),
-            ifThen = words.ifThen.filter { it.ifThey.isNotBlank() && it.thenYou.isNotBlank() }.take(3).map { IfThen(condition(it.ifThey), it.thenYou.trim()) },
+            ifThen = words.ifThen.filter { it.ifThey.isNotBlank() && it.thenYou.isNotBlank() && !Credibility.rewardsRefusal(it.ifThey, it.thenYou) }.take(3).map { IfThen(condition(it.ifThey), it.thenYou.trim()) },
             avoid = words.avoid.map(String::trim).filter(String::isNotEmpty).take(2),
             // Words to say are opt-in ("Draft exact words"): a brief never carries them, whatever the model returned.
             say = null,
             followUp = words.followUp.trim(),
             moveLabel = if (sure) "Clear-win move" else "Best move for now",
             mode = mode, weightsAreDefault = table.weightsAreDefault,
+            scoresHidden = !table.scoresShown, hiddenReason = table.hiddenReason.orEmpty(),
         )
     }
 
@@ -323,9 +379,10 @@ object BriefAssembler {
         if (b.read.isNotBlank()) append("What's happening underneath: ").append(b.read).append("\n\n")
         append(b.moveLabel).append(": ").append(b.recommendation).append('\n')
         if (b.why.isNotBlank()) append(b.why).append('\n')
-        append("\nYour options (odds ").append(b.oddsPct).append("%: ").append(b.oddsLabel).append(")\n")
+        if (b.scoresHidden) append("\nYour options\n") else append("\nYour options (odds ").append(b.oddsPct).append("%: ").append(b.oddsLabel).append(")\n")
         b.rows.forEach { r ->
-            append("• ").append(r.move).append(": ").append(r.expected).append("/100 (")
+            append("• ").append(r.move)
+            if (!b.scoresHidden) append(": ").append(r.expected).append("/100 (")
                 .append(r.well).append(" if it goes well, ").append(r.bad).append(" if it doesn't)")
             if (r.recommended) append(" ← the pick")
             append('\n')

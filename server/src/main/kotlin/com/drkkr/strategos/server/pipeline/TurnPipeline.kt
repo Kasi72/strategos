@@ -186,6 +186,11 @@ class TurnPipeline(
             return finish(project, thread, turnIndex, text, sketch, null, converted.ask ?: COULD_NOT_READ, trust, tension, mem, saved = turnOps.size, preview = preview)
         }
 
+        // Ask before scoring when Call 1 says the inputs are too thin to recommend honestly (once per thread).
+        QuestionGate.ask(sketch, history.map { it.assistantReply }, hypothetical, holdCourse)?.let { ask ->
+            return finish(project, thread, turnIndex, text, sketch, null, ask, trust, tension, mem, saved = turnOps.size, preview = preview)
+        }
+
         // ── Stage 2: the deterministic engine ──
         val outcome = EngineStage.run(
             saved = current, trust = trust, tension = tension, text = text, recentUserText = recent,

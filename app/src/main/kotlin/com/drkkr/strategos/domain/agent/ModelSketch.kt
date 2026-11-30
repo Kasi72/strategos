@@ -93,7 +93,15 @@ data class ModelSketch(
     /** Day-to-day domain: shapes coach vocabulary, not engine computation. RELATIONSHIP | WORKPLACE | NEGOTIATION | DECISION */
     @SerialName("domain") val domain: String? = null,
     /** Task 5: "HIGH" | "MEDIUM" | "LOW" — when LOW and enoughToRecommend != false, triggers a focused second-pass extraction. */
-    @SerialName("confidence_level") val confidenceLevel: String? = null
+    @SerialName("confidence_level") val confidenceLevel: String? = null,
+    /** Rule 27: facts about either side that fit no other field (health, history, money...). Kept raw; read through [com.drkkr.strategos.domain.human.Situation.facts]. */
+    @SerialName("facts") val rawFacts: JsonElement? = null,
+    /** Rule 27: what the user controls that can be offered, withheld or tied to a condition. */
+    @SerialName("levers") @Serializable(with = StringListSerializer::class) val levers: List<String> = emptyList(),
+    /** Rule 27: one_off | months | years | lifelong. */
+    @SerialName("horizon") @Serializable(with = WordSerializer::class) val horizon: String? = null,
+    /** Rule 27: closed list of risks to life or health ([com.drkkr.strategos.domain.human.Situation.HAZARDS]). */
+    @SerialName("hazards") @Serializable(with = StringListSerializer::class) val hazards: List<String> = emptyList()
 ) {
     /** ID2.1: the intent of the turn; unknown or missing is standard. */
     val intentKind: com.drkkr.strategos.domain.intent.Intent get() = com.drkkr.strategos.domain.intent.Intent.of(intent)
@@ -312,9 +320,18 @@ object SketchConverter {
     /** [label] within [ChangeSetValidator.MAX_LABEL]: cut at the last space that fits, trailing punctuation dropped. */
     internal fun fit(label: String): String {
         if (label.length <= ChangeSetValidator.MAX_LABEL) return label
-        val cut = label.take(ChangeSetValidator.MAX_LABEL + 1).substringBeforeLast(' ').trimEnd(',', ';', ':', '-', ' ', '—')
+        var cut = label.take(ChangeSetValidator.MAX_LABEL + 1).substringBeforeLast(' ').trimEnd(',', ';', ':', '-', ' ', '—')
+        // A cut that ends on a joining word reads as broken ("...plus a set number of sessions, and"): drop those words too.
+        while (true) {
+            val last = cut.substringAfterLast(' ')
+            if (last == cut || last.lowercase() !in DANGLING) break
+            cut = cut.dropLast(last.length).trimEnd(',', ';', ':', '-', ' ', '—')
+        }
         return cut.ifEmpty { label.take(ChangeSetValidator.MAX_LABEL) }
     }
+
+    /** Words a label never ends on after a cut. */
+    private val DANGLING = setOf("and", "or", "but", "plus", "then", "to", "with", "without", "of", "for", "the", "a", "an", "so", "if", "on", "in", "at", "by", "nor", "as")
 
     /** Text the model filled in, or null when it left a placeholder behind (seen live: "short"). */
     internal fun clean(s: String?): String? = s?.trim()?.takeIf { it.isNotEmpty() && norm(it) !in placeholders }

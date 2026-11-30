@@ -29,7 +29,11 @@ object SketchHuman {
             lastAttemptTags = sk.lastAttemptTags.mapNotNull { HumanVocab.clean(it, HumanVocab.OPTION_TAGS) }.distinct(),
             stepsForThemToSayYes = sk.stepsForThemToSayYes?.content?.trim()?.toIntOrNull()?.takeIf { it in 1..9 },
             goalIs = HumanVocab.clean(sk.goalIs, HumanVocab.GOAL_IS),
-            userAsksFor = HumanVocab.clean(sk.userAsksFor, HumanVocab.USER_ASKS_FOR)?.takeIf { it != "none" }
+            userAsksFor = HumanVocab.clean(sk.userAsksFor, HumanVocab.USER_ASKS_FOR)?.takeIf { it != "none" },
+            facts = com.drkkr.strategos.domain.human.Situation.facts(sk.rawFacts),
+            levers = com.drkkr.strategos.domain.human.Situation.levers(sk.levers),
+            horizon = com.drkkr.strategos.domain.human.Situation.horizon(sk.horizon),
+            hazards = com.drkkr.strategos.domain.human.Situation.hazards(sk.hazards)
         )
         return c.takeIf { it != HumanContext() }
     }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { cardsOf, chipsFor, parseReply, pillOf } from '../Reply'
-import { steadiness } from '../Brief'
+import { hiddenNote, steadiness } from '../Brief'
 import { at, blendOf, explain, kindOf, kindWord } from '../xray/grid'
 import { groups } from '../Sidebar'
 import type { ChatSummary, XRayRow } from '../api'
@@ -148,7 +148,7 @@ describe('cardsOf: a stored strategy brief', () => {
 
 describe('steadiness: judged against the pick, not whichever row leads', () => {
   const base = { read: '', oddsLabel: '', wellLabel: '', badLabel: '', weights: [], flips: [], recommendation: 'x', why: '', plan: [], ifThen: [],
-    avoid: [], say: null, followUp: '', moveLabel: '', mode: 'brief' as const, weightsAreDefault: true }
+    avoid: [], say: null, followUp: '', moveLabel: '', mode: 'brief' as const, weightsAreDefault: true, scoresHidden: false, hiddenReason: '' }
   const r = (move: string, well: number, bad: number, recommended = false) =>
     ({ move, well, bad, expected: Math.round(.5 * well + .5 * bad), kind: 'GAMBLE' as const, recommended, pros: [], cons: [] })
   it('says when the pick is not the top score, and where it would lead', () => {
@@ -187,6 +187,17 @@ describe('reply modes', () => {
       rows: [{ move: 'Talk', well: 80, bad: 60, expected: 70, kind: 'HOLDS_UP', recommended: true, pros: [], cons: [] }] }
     const c = cardsOf(JSON.stringify({ brief: b, mode: 'compare' }))
     expect([c?.brief?.mode, c?.brief?.weightsAreDefault]).toEqual(['compare', true])
+  })
+  it('reads a brief whose scores are hidden, and an old brief shows its scores', () => {
+    const b = { read: '', oddsPct: 50, oddsLabel: 'x', wellLabel: 'w', badLabel: 'b', weights: [], flips: [], robust: true, recommendation: 'Talk',
+      why: '', plan: [], ifThen: [], avoid: [], say: null, followUp: '', moveLabel: 'm', mode: 'brief',
+      rows: [{ move: 'Talk', well: 80, bad: 60, expected: 70, kind: 'HOLDS_UP', recommended: true, pros: [], cons: [] }] }
+    const hidden = cardsOf(JSON.stringify({ brief: { ...b, scoresHidden: true, hiddenReason: 'guessed' } }))
+    expect([hidden?.brief?.scoresHidden, hidden?.brief?.hiddenReason]).toEqual([true, 'guessed'])
+    const old = cardsOf(JSON.stringify({ brief: b }))
+    expect([old?.brief?.scoresHidden, old?.brief?.hiddenReason]).toEqual([false, ''])
+    expect(hiddenNote('pick_not_top')).toContain('rests on more than')
+    expect(hiddenNote('guessed')).toContain('default guesses')
   })
   it.each([
     ['brief', { draft: true, prosCons: false, pushBack: true }],

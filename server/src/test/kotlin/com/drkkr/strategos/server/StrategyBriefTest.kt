@@ -51,11 +51,20 @@ class StrategyBriefTest {
     }
 
     @Test
-    fun `an advice turn is a brief whose numbers are the X-ray's own`() = start(ScriptedLlm(listOf(Fixtures.personal()))) { r ->
+    fun `an advice turn is a brief whose numbers are the X-ray's own`() = start(ScriptedLlm(listOf(Fixtures.personal()))) { first ->
+        // Scores show once something real stands behind them: here the person set the odds on the X-ray sheet.
+        val keep = client.post("/api/projects/${first["projectId"]!!.jsonPrimitive.content}/xray/keep") {
+            contentType(ContentType.Application.Json); setBody("""{"odds":0.6}""")
+        }
+        assertEquals(HttpStatusCode.OK, keep.status)
+        val r = json(client.post("/api/threads/${first["threadId"]!!.jsonPrimitive.content}/messages") {
+            contentType(ContentType.Application.Json); setBody("""{"message":"So what should I do?"}""")
+        }.bodyAsText()).jsonObject
         val brief = r["cards"]!!.jsonObject.opt("brief")?.jsonObject
         assertNotNull("the turn carries a brief", brief)
+        assertNotEquals("the scores are shown", true, brief!!.opt("scoresHidden")?.jsonPrimitive?.boolean)
         val pick = r["directive"]!!.jsonObject["moveToImplement"]!!.jsonPrimitive.content
-        val rows = brief!!["rows"]!!.jsonArray.map { it.jsonObject }
+        val rows = brief["rows"]!!.jsonArray.map { it.jsonObject }
 
         val x = json(client.get("/api/projects/${r["projectId"]!!.jsonPrimitive.content}/xray").bodyAsText()).jsonObject
         val xrows = x["rows"]!!.jsonArray.map { it.jsonObject }
@@ -71,6 +80,25 @@ class StrategyBriefTest {
         val reply = r["reply"]!!.jsonPrimitive.content
         assertTrue("the stored text stands on its own, with the numbers", reply.contains(pick) && reply.contains("${rows.first()["expected"]!!.jsonPrimitive.int}/100"))
         assertTrue(reply.contains("How to tackle it"))
+    }
+
+    @Test
+    fun `a first turn with nothing known shows the moves without scores`() {
+        val llm = ScriptedLlm(listOf(Fixtures.personal()))
+        start(llm) { r ->
+            val brief = r["cards"]!!.jsonObject.opt("brief")?.jsonObject
+            assertNotNull("still a brief", brief)
+            assertEquals(true, brief!!["scoresHidden"]!!.jsonPrimitive.boolean)
+            assertEquals(BriefTable.GUESSED, brief["hiddenReason"]!!.jsonPrimitive.content)
+            val pick = r["directive"]!!.jsonObject["moveToImplement"]!!.jsonPrimitive.content
+            assertEquals("the pick is still marked", pick, brief["rows"]!!.jsonArray.map { it.jsonObject }.single { it["recommended"]!!.jsonPrimitive.boolean }["move"]!!.jsonPrimitive.content)
+            val reply = r["reply"]!!.jsonPrimitive.content
+            assertTrue(reply.contains(pick))
+            assertFalse("no score in the stored text", reply.contains("/100"))
+            val table = llm.coachRequests().last().messages.last().content.substringAfter(BriefPrompt.TABLE_HEADER)
+            assertTrue("the coach is told why", table.contains("no scores this turn") && table.contains("Never write a score"))
+            assertFalse("and given no numbers to repeat", Regex("""\d+ / \d+ / \d+""").containsMatchIn(table))
+        }
     }
 
     @Test
@@ -179,9 +207,20 @@ class StrategyBriefTest {
         val rows = listOf(XRayRow("Push back", 96, 21, 59), XRayRow("Accept", 100, 0, 50), XRayRow("Trade", 82, 9, 46))
         val table = BriefTable(XRayGrid(rows, bestIndex = 1, robust = false, wellLabel = "Agree", badLabel = "Insist", odds = 0.5), "Manager takes it well", emptyList())
         assertFalse(50 in table.pickLeadsAt())
-        assertTrue(table.render().contains("THE PICK IS NOT THE TOP SCORE AT THESE ODDS: \"Push back\" scores 59 against 50"))
+        assertTrue(table.standing().contains("THE PICK IS NOT THE TOP SCORE AT THESE ODDS: \"Push back\" scores 59 against 50"))
+        // A table that contradicts the pick is not shown at all (the comparison with Claude, 30 Nov: 66 picked over 81).
+        assertEquals(BriefTable.PICK_NOT_TOP, table.hiddenReason)
+        val words = table.render()
+        assertTrue(words.contains("no scores this turn") && words.contains("Never write a score") && words.contains("`recommended_why`"))
+        assertFalse("no score reaches the coach", words.contains("59") || words.contains("50"))
+        assertTrue("so the coach may use none", table.numbers().isEmpty())
         val leading = BriefTable(XRayGrid(rows, bestIndex = 0, robust = false, wellLabel = "Agree", badLabel = "Insist", odds = 0.5), "x", emptyList())
         assertTrue(leading.standing().startsWith("The pick has the top score at these odds"))
+        assertNull(leading.hiddenReason)
+        assertTrue(leading.render().contains("\"Push back\": 96 / 21 / 59"))
+        val guessed = leading.copy(weightsAreDefault = true, oddsKnown = false)
+        assertEquals("default weights and default odds are a guess", BriefTable.GUESSED, guessed.hiddenReason)
+        assertNull("either one from the person is enough", leading.copy(weightsAreDefault = true).hiddenReason)
     }
 
     @Test
