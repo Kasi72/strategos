@@ -60,7 +60,15 @@ data class HumanContext(
     /** Power Mode: what the user asked the app to help them do this turn, when manipulative. Per turn: never carried forward. */
     val userAsksFor: String? = null,
     /** Moves of "You" dropped from the options while their best case was worse than today, newest first (see [RuledOut]). */
-    val ruledOut: List<RuledOutMove> = emptyList()
+    val ruledOut: List<RuledOutMove> = emptyList(),
+    /** Facts about either side that bear on the decision (health, history, money, family, constraints), newest first. See [Situation]. */
+    val facts: List<SituationFact> = emptyList(),
+    /** Things the user controls that can be offered later, withheld or tied to a condition, newest first. */
+    val levers: List<String> = emptyList(),
+    /** How long the two stay tied: one_off | months | years | lifelong. Sets the engine's discount factor ([Situation.discountFactor]). */
+    val horizon: String? = null,
+    /** Risks to life or health the user may not see ([Situation.HAZARDS]). */
+    val hazards: List<String> = emptyList()
 ) {
     /** Tactics described on at least [minTurns] turns, newest first. */
     fun confirmedTactics(minTurns: Int = 2): List<String> = theirTactics.filter { (tacticTurns[it] ?: 0) >= minTurns }
@@ -129,7 +137,11 @@ data class HumanContext(
         learnedFromMessage = newer.learnedFromMessage ?: learnedFromMessage,
         userFixed = userFixed + newer.userFixed,
         userAsksFor = newer.userAsksFor,
-        ruledOut = RuledOut.union(newer.ruledOut, ruledOut)
+        ruledOut = RuledOut.union(newer.ruledOut, ruledOut),
+        facts = Situation.unionFacts(newer.facts, facts),
+        levers = Situation.union(newer.levers, levers, Situation.LEVERS_MAX),
+        horizon = newer.horizon ?: horizon,
+        hazards = (newer.hazards + hazards).distinct()
     )
 
     private fun soft(key: String, old: String?, new: String?, pend: MutableMap<String, String>): String? = when {

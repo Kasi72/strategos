@@ -35,6 +35,10 @@ export interface StrategyBrief {
   mode: 'brief' | 'compare'
   /** The weights are the app's defaults, not something this person said. */
   weightsAreDefault: boolean
+  /** The scores are not shown: they rest only on default guesses, or the pick is not their top score. */
+  scoresHidden: boolean
+  /** 'guessed' or 'pick_not_top' when [scoresHidden]; '' otherwise. */
+  hiddenReason: string
 }
 /** A direct answer to a question (ANSWER mode). */
 export interface AnswerCard { answer: string; bottomLine: string; followUp: string; move: string }

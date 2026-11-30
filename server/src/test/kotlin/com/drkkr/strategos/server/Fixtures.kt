@@ -57,9 +57,9 @@ class ScriptedLlm(
 
     fun coachRequests() = requests.filter { it.purpose == "COACH" }
 
-    /** A brief (strategy mode) for every move on the table, carrying out the engine's [move]. Words only: no numbers. */
+    /** A brief (strategy mode) for every move on the table, with or without scores, carrying out the engine's [move]. Words only: no numbers. */
     private fun brief(move: String, user: String): String {
-        val moves = Regex("""^- "(.+)": \d+ / \d+ / \d+""", RegexOption.MULTILINE).findAll(user.substringAfter(com.drkkr.strategos.server.pipeline.BriefPrompt.TABLE_HEADER)).map { it.groupValues[1] }.toList()
+        val moves = Regex("""^- "(.+?)": (?:\d+ / \d+ / \d+|[a-z])""", RegexOption.MULTILINE).findAll(user.substringAfter(com.drkkr.strategos.server.pipeline.BriefPrompt.TABLE_HEADER)).map { it.groupValues[1] }.toList()
         return buildJsonObject {
             put("engine_move", move)
             put("read", "You've been carrying this for a while.")

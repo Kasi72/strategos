@@ -92,8 +92,10 @@ class PowerSketchTest {
          * archetypes, rule 26 DOMAIN and the "domain" schema key: +1,483, see HumanPromptTest), and the FinCorp polish (rule 2's
          * word-for-word figures and terms: +152, asked for by the user on 8 Nov; rule 23 says plan_ahead is only a reply to
          * their reaction and preparing a coming step is standard: +152, from the user's looping thread on 13 Nov), and rule 23's
-         * `script` intent for "what should I say?" (+143, asked for by the user on 21 Nov: words to say become opt-in).
+         * `script` intent for "what should I say?" (+143, asked for by the user on 21 Nov: words to say become opt-in), and the
+         * engine-gaps pack (flexible option counts with no strawman, rule 27 FACTS AND LEVERS and its schema keys: +1,222, asked for
+         * by the user on 30 Nov after comparing answers with Claude, see HumanPromptTest).
          */
-        const val LATER_PACKS_GROWTH = 370 + 479 + 26 + 547 + 446 + 1483 + 152 + 152 + 143
+        const val LATER_PACKS_GROWTH = 370 + 479 + 26 + 547 + 446 + 1483 + 152 + 152 + 143 + 1222
     }
 }

@@ -176,8 +176,22 @@ data class EngineDirective(
     /** W2-C: 0–100 model fit score based on payoff coverage and AI-inferred share. Null when insufficient data. */
     val modelFitScore: Int? = null,
     /** W4-B: "held in N of M stress scenarios" summary for the coach. Null when stress not applicable. */
-    val stressScenarioCount: String? = null
+    val stressScenarioCount: String? = null,
+    /** Rule 27: facts, levers, horizon and hazards on record (from the saved human context). Never sent when empty. */
+    val situation: com.drkkr.strategos.domain.human.HumanContext? = null
 ) {
+    /** The `situation` block for the coach: only what is on record, null when nothing is. */
+    private fun situationJson(): JsonObject? {
+        val h = situation ?: return null
+        if (h.facts.isEmpty() && h.levers.isEmpty() && h.horizon == null && h.hazards.isEmpty()) return null
+        return buildJsonObject {
+            if (h.facts.isNotEmpty()) putJsonArray("facts") { h.facts.forEach { f -> addJsonObject { put("who", f.who); put("fact", f.fact); put("kind", f.kind) } } }
+            if (h.levers.isNotEmpty()) putJsonArray("levers") { h.levers.forEach { add(JsonPrimitive(it)) } }
+            h.horizon?.let { put("horizon", it) }
+            if (h.hazards.isNotEmpty()) putJsonArray("hazards") { h.hazards.forEach { add(JsonPrimitive(it)) } }
+        }
+    }
+
     fun toJson(): JsonObject = buildJsonObject {
         put("move_to_implement", moveToImplement)
         put("complementary_move", complementaryMove)
@@ -194,6 +208,7 @@ data class EngineDirective(
         // A robust pick needs no "if X were better, the pick would move" line; only a fragile one shows what would flip it.
         if (stressVerdict == "FRAGILE") put("stress_flip", stressFlip)
         putJsonArray("known_stakeholder_facts") { knownFacts.forEach { add(JsonPrimitive(it)) } }
+        situationJson()?.let { put("situation", it) }
         put("bayesian_learning_note", bayesianLearningNote)
         put("dynamic_archetype", dynamicArchetype)
         // analysis_integrity is kept as a Kotlin field for certificate/UI use; intentionally excluded
@@ -451,11 +466,14 @@ object EngineDirectiveBuilder {
      * low trust means neither is recorded as trusting. Nothing is saved from this view.
      */
     fun analysisView(s: Scenario, trust: Double?, tension: Double?): Scenario {
-        val owner = IntakeChecklist.self(s) ?: return s.copy(repeated = true)
-        val other = s.players().firstOrNull { it.id != owner.id } ?: return s.copy(repeated = true)
+        // Rule 27: the time horizon the user described sets how much the future counts, unless a discount factor is already saved.
+        val delta = s.discountFactor ?: com.drkkr.strategos.domain.human.Situation.discountFactor(s.humanContext?.horizon)
+        val owner = IntakeChecklist.self(s) ?: return s.copy(repeated = true, discountFactor = delta)
+        val other = s.players().firstOrNull { it.id != owner.id } ?: return s.copy(repeated = true, discountFactor = delta)
         val t = trust ?: 50.0
         val calm = (tension ?: 50.0) < 70.0
-        return s.copy(repeated = true, stakeholders = s.stakeholders.map { p ->
+        return s.copy(repeated = true, discountFactor = delta,
+            stakeholders = s.stakeholders.map { p ->
             when (p.id) {
                 owner.id -> p.copy(trustRelationships = if (calm && t >= 40.0) listOf(other.id) else emptyList())
                 other.id -> p.copy(trustRelationships = if (calm && t >= 60.0) listOf(owner.id) else emptyList())
@@ -713,6 +731,9 @@ object EngineDirectiveBuilder {
             knownFacts = knownFacts(s, previousMove?.let { com.drkkr.strategos.domain.negotiation.WalkAwayMask.text(it, deal) }, recommended.label, deal).map { com.drkkr.strategos.domain.negotiation.WalkAwayMask.text(it, deal) },
             bayesianLearningNote = BayesianUpdater.learningNote(s),
             dynamicArchetype = dynamicArchetype,
+            // CP-N: a fact or lever can carry the walk-away figure, so both are masked like known facts.
+            situation = s.humanContext?.let { h -> h.copy(facts = h.facts.map { it.copy(fact = com.drkkr.strategos.domain.negotiation.WalkAwayMask.text(it.fact, deal)) },
+                levers = h.levers.map { com.drkkr.strategos.domain.negotiation.WalkAwayMask.text(it, deal) }) },
             analysisIntegrity = analysisIntegrity,
             clarification = finalClarification,
             gameTheoreticPattern = gameTheoreticPattern,

@@ -60,7 +60,10 @@ class HumanPromptTest {
         // plan_ahead (+152 chars), so the limit is 6,511.
         // Opt-in words (21 Nov, asked for by the user): rule 23's `script` intent for "what should I say?" (+143 chars), so the
         // limit is 6,654.
-        assertTrue("prompt grew by $growth chars", growth in 1..6654)
+        // Engine gaps (30 Nov, asked for by the user after comparing answers with Claude): rule 2 asks for 2 to 4 real options with
+        // no strawman "reactive" one and 2 or 3 replies for the other player, rules 3, 4 and 11 follow it, and rule 27 FACTS AND
+        // LEVERS with the facts/levers/horizon/hazards schema keys (+1,222 chars), so the limit is 7,876.
+        assertTrue("prompt grew by $growth chars", growth in 1..7876)
     }
 
     @Test
